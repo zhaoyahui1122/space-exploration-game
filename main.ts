@@ -1,13 +1,9 @@
-// VOIDCHART — Deep Survey, entered in make.fun's "Make the best space
-// exploration game" bounty. Running this program hands the game in: it
-// copies the static game under game/ and the screenshots under
-// screenshots/ into the output directory (/output in the grader,
-// MAKEFUN_OUTPUT_DIR locally), then writes dossier.json there using the
-// kit's vendored buildDossier, so the dossier matches the one the gate
-// rebuilds, byte for byte.
+// VOIDCHART submission program (Node 22, erasable TypeScript, no build step).
 //
-// Run locally:  mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-// Play locally: node serve.ts   (then open http://localhost:8080)
+// Copies the static game and its screenshots into the output directory,
+// then asks the vendored make.fun library to build the canonical dossier
+// for that tree. The dossier is deterministic, so the bytes written here
+// match what the gate rebuilds.
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,9 +15,6 @@ process.umask(0o022);
 const rootDir = fileURLToPath(new URL('.', import.meta.url));
 const targetDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-// The caps the gate applies: game/ holds at most 993 entries totalling
-// 48 MiB, paths at most 1000 bytes, at most 4 screenshots of 256 KiB
-// each, and the dossier text is capped at 160 KiB.
 const limits: DossierCaps = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
@@ -32,6 +25,7 @@ const limits: DossierCaps = {
 
 mkdirSync(targetDir, { recursive: true });
 cpSync(join(rootDir, 'game'), join(targetDir, 'game'), { recursive: true });
+
 mkdirSync(join(targetDir, 'screenshots'), { recursive: true });
 if (existsSync(join(rootDir, 'screenshots'))) {
   cpSync(join(rootDir, 'screenshots'), join(targetDir, 'screenshots'), { recursive: true });

@@ -1,6 +1,10 @@
-// The simulation core: game state, drifting ship flight, scanning and
-// harvesting, drone combat, dock upgrades, and the win/lose verdicts.
-// All drawing lives in render.js; this module only moves numbers.
+// VOIDCHART simulation core: ship physics, scanning, harvesting, drone AI,
+// bolts, asteroid collisions, docking upgrades, and the win/lose endings.
+//
+// `update` runs a fixed pipeline every frame (pilot, advance, survey,
+// drones, bolts, rocks, endings) so behavior is stable and testable. The
+// seeded rng is only used while generating the sector; particles draw from
+// Math.random and never touch it.
 
 import { SHIP, UPGRADE, WORLD } from './config.js';
 import { buildSector } from './world.js';
@@ -15,7 +19,7 @@ export function newGame(seed) {
     seed,
     rng,
     sector,
-    mode: 'title', // title | play | dock | win | lose
+    mode: 'title',
     paused: false,
     time: 0,
     ship: {
@@ -51,8 +55,7 @@ export function newGame(seed) {
   };
 }
 
-// How much fuel and hull the ship can hold, and how far it can scan,
-// all grow with the marks fitted at a dock.
+// Upgrade-scaled capacities.
 export function fuelCap(game) {
   return SHIP.fuelMax + 35 * game.ship.marks.tanks;
 }
@@ -65,11 +68,13 @@ export function scanRange(game) {
   return SHIP.scanRange + 110 * game.ship.marks.scanner;
 }
 
+// Discovery log: newest first, capped at nine entries.
 export function addLog(game, text) {
   game.log.unshift({ t: game.time, text });
   while (game.log.length > 9) game.log.pop();
 }
 
+// Transient banner text across the bottom of the screen.
 export function say(game, text, seconds = 3.2) {
   game.message = text;
   game.messageTimer = seconds;
@@ -96,6 +101,8 @@ export function update(game, step) {
   judgeEndings(game, step);
 }
 
+// --- ship -----------------------------------------------------------------
+
 function pilotShip(game, step) {
   const ship = game.ship;
   const turnRate = SHIP.turnRate * (1 + ship.marks.engine * 0.08);
@@ -115,32 +122,36 @@ function pilotShip(game, step) {
     ship.fuel = Math.max(0, ship.fuel - burnRate * step);
     emitExhaust(game);
   }
+
   if (braking) {
     const brakeDamp = Math.exp(-2.2 * step);
     ship.vx *= brakeDamp;
     ship.vy *= brakeDamp;
   }
+  const dragDamp = Math.exp(-SHIP.drag * step);
+  ship.vx *= dragDamp;
+  ship.vy *= dragDamp;
 
-  const driftDamp = Math.exp(-SHIP.drag * step);
-  ship.vx *= driftDamp;
-  ship.vy *= driftDamp;
-  const speedCap = ship.boosting ? SHIP.boostMaxSpeed : SHIP.maxSpeed;
+  const cap = ship.boosting ? SHIP.boostMaxSpeed : SHIP.maxSpeed;
   const speed = Math.hypot(ship.vx, ship.vy);
-  if (speed > speedCap) {
-    ship.vx = (ship.vx / speed) * speedCap;
-    ship.vy = (ship.vy / speed) * speedCap;
+  if (speed > cap) {
+    ship.vx = (ship.vx / speed) * cap;
+    ship.vy = (ship.vy / speed) * cap;
   }
 
   ship.fireCooldown = Math.max(0, ship.fireCooldown - step);
   ship.invuln = Math.max(0, ship.invuln - step);
-  if ((down('KeyF') || mouse.down) && ship.fireCooldown === 0) shootBolt(game);
+
+  if ((down('KeyF') || mouse.down) && ship.fireCooldown === 0) {
+    shootBolt(game);
+  }
 }
 
 function advanceShip(game, step) {
   const ship = game.ship;
+  const bound = WORLD.size / 2 - 60;
   ship.x += ship.vx * step;
   ship.y += ship.vy * step;
-  const bound = WORLD.size / 2 - 60;
   ship.x = Math.max(-bound, Math.min(bound, ship.x));
   ship.y = Math.max(-bound, Math.min(bound, ship.y));
 }
@@ -161,24 +172,28 @@ function shootBolt(game) {
   sfx.blaster();
 }
 
+// --- scanning, harvesting, docking ----------------------------------------
+
+// Nearest planet whose surface (not center) is within `reach` of the ship.
 function closestWorld(game, reach) {
   const ship = game.ship;
-  let closest = null;
+  let best = null;
   let closestGap = reach;
   for (const planet of game.sector.planets) {
     const edgeGap = Math.hypot(planet.x - ship.x, planet.y - ship.y) - planet.radius;
     if (edgeGap < closestGap) {
-      closest = planet;
       closestGap = edgeGap;
+      best = planet;
     }
   }
-  return closest;
+  return best;
 }
 
 function surveyAndHarvest(game, step) {
   const ship = game.ship;
   const closest = closestWorld(game, scanRange(game));
 
+  // Scanning runs automatically while an unscanned planet is in range.
   if (closest && !closest.scanned) {
     if (game.scanTarget !== closest) {
       game.scanTarget = closest;
@@ -190,20 +205,21 @@ function surveyAndHarvest(game, step) {
       closest.scanned = true;
       game.charted.add(closest.system);
       sfx.scanDone();
-      const reportLine = closest.relic
-        ? closest.id + ' charted — a relic signal! ' + closest.alloys + ' alloys below.'
-        : closest.id + ' charted: ' + closest.alloys + ' alloys, ' + closest.fuel + ' fuel.';
-      addLog(game, reportLine);
-      say(game, closest.relic
-        ? 'Relic signal on ' + closest.id + '! Hold close and press E.'
-        : closest.id + ' scanned. Press E to harvest.');
+      if (closest.relic) {
+        addLog(game, closest.id + ' charted — a relic signal! ' + closest.alloys + ' alloys below.');
+        say(game, 'Relic signal on ' + closest.id + '! Hold close and press E.');
+      } else {
+        addLog(game, closest.id + ' charted: ' + closest.alloys + ' alloys, ' + closest.fuel + ' fuel.');
+        say(game, closest.id + ' scanned. Press E to harvest.');
+      }
     }
   } else {
     game.scanTarget = null;
     game.scanProgress = 0;
   }
 
-  const closeEnough = closest && closest.scanned && !closest.harvested
+  // Harvesting needs a held E close to the surface.
+  const closeEnough = Boolean(closest) && closest.scanned && !closest.harvested
     && Math.hypot(closest.x - ship.x, closest.y - ship.y) - closest.radius < SHIP.dockRange;
   if (closeEnough && down('KeyE')) {
     if (game.harvestTarget !== closest) {
@@ -217,6 +233,7 @@ function surveyAndHarvest(game, step) {
     game.harvestProgress = 0;
   }
 
+  // A fresh E press while scanned but out of harvest range opens the dock.
   if (closest && closest.scanned && takePressed('KeyE') && !closeEnough) {
     game.mode = 'dock';
     game.dockPlanet = closest;
@@ -231,19 +248,28 @@ function completeHarvest(game, planet) {
   ship.alloys += planet.alloys;
   ship.fuel = Math.min(fuelCap(game), ship.fuel + planet.fuel);
   burst(game, planet.x, planet.y, 26, 45);
+
   if (planet.relic) {
     game.relics += 1;
     sfx.relic();
     addLog(game, 'Recovered ' + planet.relic + ' (' + game.relics + '/' + WORLD.artifacts + ').');
-    say(game, game.relics >= WORLD.artifacts
-      ? 'All relics aboard! Return to the home beacon.'
-      : planet.relic + ' recovered — ' + game.relics + ' of ' + WORLD.artifacts + '.', 4.5);
+    say(
+      game,
+      game.relics >= WORLD.artifacts
+        ? 'All relics aboard! Return to the home beacon.'
+        : planet.relic + ' recovered — ' + game.relics + ' of ' + WORLD.artifacts + '.',
+      4.5,
+    );
   } else {
     sfx.pickup();
     addLog(game, 'Harvested ' + planet.id + ': +' + planet.alloys + ' alloys, +' + planet.fuel + ' fuel.');
     say(game, '+' + planet.alloys + ' alloys · +' + planet.fuel + ' fuel');
   }
 }
+
+// --- dock services ----------------------------------------------------------
+
+const ROMAN = ['I', 'II', 'III'];
 
 export function buyUpgrade(game, part) {
   const ship = game.ship;
@@ -259,10 +285,12 @@ export function buyUpgrade(game, part) {
   }
   ship.alloys -= cost;
   ship.marks[part] = fittedMark + 1;
+  // The bigger tank/plating arrives partly filled: +35 fuel / +30 hull,
+  // capped at the new (already raised) capacity.
   if (part === 'tanks') ship.fuel = Math.min(fuelCap(game), ship.fuel + 35);
   if (part === 'shield') ship.hull = Math.min(hullCap(game), ship.hull + 30);
   sfx.upgrade();
-  const roman = ['I', 'II', 'III'][fittedMark];
+  const roman = ROMAN[fittedMark];
   addLog(game, part + ' upgraded to Mk ' + roman + '.');
   return part + ' now Mk ' + roman + '.';
 }
@@ -285,24 +313,31 @@ export function refuelAndRepair(game) {
   return 'Refitted for ' + cost + ' alloys.';
 }
 
+// --- drones -----------------------------------------------------------------
+
 function driveDrones(game, step) {
   const ship = game.ship;
   for (const drone of game.sector.drones) {
     if (drone.hp <= 0) continue;
     const range = Math.hypot(ship.x - drone.x, ship.y - drone.y);
     const entrySpeed = Math.hypot(drone.vx, drone.vy);
+
     if (range < 620) drone.state = 'hunt';
     else if (range > 900) drone.state = 'patrol';
 
-    let goalX = drone.homeX + Math.cos(game.time * 0.3 + drone.seed) * 180;
-    let goalY = drone.homeY + Math.sin(game.time * 0.23 + drone.seed) * 180;
+    let goalX;
+    let goalY;
     if (drone.state === 'hunt') {
-      // Hold a firing orbit 190 units out: the point on the line from the
-      // ship through the drone, at exactly that range.
-      const orbitRange = 190;
-      goalX = ship.x + (drone.x - ship.x) * (orbitRange / (range || 1));
-      goalY = ship.y + (drone.y - ship.y) * (orbitRange / (range || 1));
+      // Hold an orbit 190 units out from the ship.
+      const hold = 190 / (range || 1);
+      goalX = ship.x + (drone.x - ship.x) * hold;
+      goalY = ship.y + (drone.y - ship.y) * hold;
+    } else {
+      // Lazy patrol ellipse around the home system.
+      goalX = drone.homeX + Math.cos(game.time * 0.3 + drone.seed) * 180;
+      goalY = drone.homeY + Math.sin(game.time * 0.23 + drone.seed) * 180;
     }
+
     const pull = drone.state === 'hunt' ? 150 : 60;
     drone.vx += ((goalX - drone.x) / 240) * pull * step;
     drone.vy += ((goalY - drone.y) / 240) * pull * step;
@@ -313,6 +348,7 @@ function driveDrones(game, step) {
       drone.vx *= 230 / entrySpeed;
       drone.vy *= 230 / entrySpeed;
     }
+
     drone.x += drone.vx * step;
     drone.y += drone.vy * step;
     drone.angle = Math.atan2(drone.vy, drone.vx);
@@ -333,6 +369,8 @@ function driveDrones(game, step) {
   }
 }
 
+// --- bolts --------------------------------------------------------------------
+
 function flyBolts(game, step) {
   const ship = game.ship;
   for (const bolt of game.bolts) {
@@ -340,23 +378,24 @@ function flyBolts(game, step) {
     bolt.y += bolt.vy * step;
     bolt.life -= step;
     if (bolt.life <= 0) continue;
+
     if (bolt.friendly) {
       for (const drone of game.sector.drones) {
-        if (drone.hp > 0 && Math.hypot(drone.x - bolt.x, drone.y - bolt.y) < 20) {
-          drone.hp -= SHIP.blasterDamage;
-          bolt.life = 0;
-          burst(game, drone.x, drone.y, 8, 25);
-          if (drone.hp <= 0) {
-            game.kills += 1;
-            ship.alloys += 9;
-            burst(game, drone.x, drone.y, 34, 20);
-            sfx.explosion();
-            addLog(game, 'Drone destroyed. +9 alloys salvaged.');
-          } else {
-            sfx.droneHit();
-          }
-          break;
+        if (drone.hp <= 0) continue;
+        if (Math.hypot(drone.x - bolt.x, drone.y - bolt.y) >= 20) continue;
+        drone.hp -= SHIP.blasterDamage;
+        bolt.life = 0;
+        burst(game, drone.x, drone.y, 8, 25);
+        if (drone.hp <= 0) {
+          game.kills += 1;
+          ship.alloys += 9;
+          burst(game, drone.x, drone.y, 34, 20);
+          sfx.explosion();
+          addLog(game, 'Drone destroyed. +9 alloys salvaged.');
+        } else {
+          sfx.droneHit();
         }
+        break;
       }
     } else if (ship.invuln === 0 && Math.hypot(ship.x - bolt.x, ship.y - bolt.y) < SHIP.radius + 4) {
       bolt.life = 0;
@@ -366,26 +405,31 @@ function flyBolts(game, step) {
   game.bolts = game.bolts.filter((bolt) => bolt.life > 0);
 }
 
+// --- asteroids ------------------------------------------------------------------
+
 function driftRocks(game, step) {
   const ship = game.ship;
-  for (const asteroid of game.sector.asteroids) {
-    asteroid.x += asteroid.vx * step;
-    asteroid.y += asteroid.vy * step;
-    asteroid.angle += asteroid.spin * step;
-    const range = Math.hypot(ship.x - asteroid.x, ship.y - asteroid.y);
-    if (range < asteroid.radius + SHIP.radius) {
-      const normalX = (ship.x - asteroid.x) / (range || 1);
-      const normalY = (ship.y - asteroid.y) / (range || 1);
-      ship.x = asteroid.x + normalX * (asteroid.radius + SHIP.radius + 1);
-      ship.y = asteroid.y + normalY * (asteroid.radius + SHIP.radius + 1);
-      const approach = -(ship.vx * normalX + ship.vy * normalY);
-      ship.vx += normalX * (approach * 1.4 + 40);
-      ship.vy += normalY * (approach * 1.4 + 40);
-      if (ship.invuln === 0 && approach > 60) {
-        hurtShip(game, Math.min(16, approach / 14), 'Asteroid impact!');
-      } else if (ship.invuln === 0) {
-        ship.invuln = 0.4;
-      }
+  for (const rock of game.sector.asteroids) {
+    rock.x += rock.vx * step;
+    rock.y += rock.vy * step;
+    rock.angle += rock.spin * step;
+
+    const range = Math.hypot(ship.x - rock.x, ship.y - rock.y);
+    if (range >= rock.radius + SHIP.radius) continue;
+
+    // Push the ship out along the surface normal and bounce it off.
+    const normalX = (ship.x - rock.x) / (range || 1);
+    const normalY = (ship.y - rock.y) / (range || 1);
+    ship.x = rock.x + normalX * (rock.radius + SHIP.radius + 1);
+    ship.y = rock.y + normalY * (rock.radius + SHIP.radius + 1);
+    const approach = -(ship.vx * normalX + ship.vy * normalY);
+    ship.vx += normalX * (approach * 1.4 + 40);
+    ship.vy += normalY * (approach * 1.4 + 40);
+
+    if (ship.invuln === 0 && approach > 60) {
+      hurtShip(game, Math.min(16, approach / 14), 'Asteroid impact!');
+    } else if (ship.invuln === 0) {
+      ship.invuln = 0.4;
     }
   }
 }
@@ -399,8 +443,11 @@ function hurtShip(game, hit, reason) {
   if (reason) say(game, reason, 1.8);
 }
 
+// --- endings ----------------------------------------------------------------------
+
 function judgeEndings(game, step) {
   const ship = game.ship;
+
   if (ship.hull <= 0) {
     game.mode = 'lose';
     burst(game, ship.x, ship.y, 60, 30);
@@ -409,6 +456,7 @@ function judgeEndings(game, step) {
     addLog(game, 'Hull breach. The survey ends in silence.');
     return;
   }
+
   if (ship.fuel <= 0 && Math.hypot(ship.vx, ship.vy) < 14) {
     game.strandedTimer += step;
     if (game.strandedTimer > 6) {
@@ -420,15 +468,16 @@ function judgeEndings(game, step) {
   } else {
     game.strandedTimer = 0;
   }
-  if (game.relics >= WORLD.artifacts) {
-    const home = game.sector.home;
-    if (Math.hypot(ship.x - home.x, ship.y - home.y) < 120) {
-      game.mode = 'win';
-      sfx.win();
-      addLog(game, 'All five relics delivered to the beacon.');
-    }
+
+  const home = game.sector.home;
+  if (game.relics >= WORLD.artifacts && Math.hypot(ship.x - home.x, ship.y - home.y) < 120) {
+    game.mode = 'win';
+    sfx.win();
+    addLog(game, 'All five relics delivered to the beacon.');
   }
 }
+
+// --- particles ----------------------------------------------------------------------
 
 function emitExhaust(game) {
   const ship = game.ship;
@@ -446,7 +495,7 @@ function emitExhaust(game) {
 }
 
 export function burst(game, x, y, count, hue) {
-  for (let n = 0; n < count; n += 1) {
+  for (let i = 0; i < count; i++) {
     const heading = Math.random() * Math.PI * 2;
     const velocity = 40 + Math.random() * 220;
     game.particles.push({

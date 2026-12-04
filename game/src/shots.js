@@ -1,7 +1,9 @@
-// Frozen scenes for the entry screenshots. Opening the game with
-// ?shot=<name>&seed=<n> parks the run in one staged moment — the title,
-// a mid-flight pass by a planet, a relic harvest, the win screen — so
-// every screenshot is a genuine render of this code and repeats exactly.
+// Staged scenes for the entry screenshots (?shot=play|relic|start|win), seed 7.
+//
+// Each scene drops the ship into a representative moment — mid-survey, a
+// relic harvest, the title card, the win screen — so the screenshots show
+// real gameplay. Staging is not a freeze: the frame loop keeps simulating
+// from the staged state, so the shots are taken promptly after load.
 
 import { WORLD } from './config.js';
 import { startRun, addLog } from './game.js';
@@ -12,10 +14,12 @@ export function shotFromUrl() {
 
 export function stageShot(run, name) {
   const ship = run.ship;
+  const home = run.sector.home;
+
   if (name === 'start') {
     run.mode = 'title';
-    ship.x = run.sector.home.x + 240;
-    ship.y = run.sector.home.y - 120;
+    ship.x = home.x + 240;
+    ship.y = home.y - 120;
     ship.angle = -0.6;
     return;
   }
@@ -24,8 +28,6 @@ export function stageShot(run, name) {
   const relicPlanet = run.sector.planets.find((planet) => planet.relic) || run.sector.planets[0];
 
   if (name === 'play') {
-    // Mid-flight: two systems charted, one relic aboard, closing on a
-    // planet while the discovery log fills.
     const leadSystem = run.sector.systems[0];
     run.charted.add(leadSystem.name);
     run.charted.add(run.sector.systems[1].name);
@@ -33,6 +35,7 @@ export function stageShot(run, name) {
     ship.alloys = 64;
     ship.fuel = 62;
     ship.hull = 84;
+
     const focus = leadSystem.planets[0];
     focus.scanned = true;
     ship.x = focus.x - focus.radius - 190;
@@ -43,6 +46,7 @@ export function stageShot(run, name) {
     ship.thrusting = true;
     run.scanTarget = leadSystem.planets[1] || focus;
     run.scanProgress = 0.55;
+
     const second = leadSystem.planets[1];
     addLog(run, (second ? second.id : focus.id) + ' charted: 24 alloys, 12 fuel.');
     addLog(run, 'Recovered the Sun Dial (1/5).');
@@ -52,7 +56,6 @@ export function stageShot(run, name) {
   }
 
   if (name === 'relic') {
-    // The harvest moment: parked over the relic world, ring nearly closed.
     relicPlanet.scanned = true;
     run.charted.add(relicPlanet.system);
     ship.x = relicPlanet.x - relicPlanet.radius - 60;
@@ -75,11 +78,12 @@ export function stageShot(run, name) {
     run.time = 754;
     run.kills = 6;
     for (const system of run.sector.systems) run.charted.add(system.name);
-    ship.x = run.sector.home.x + 40;
-    ship.y = run.sector.home.y;
+    ship.x = home.x + 40;
+    ship.y = home.y;
     ship.fuel = 23;
     ship.hull = 58;
     addLog(run, 'All five relics delivered to the beacon.');
     addLog(run, 'Recovered the Iron Psalm (5/5).');
   }
+  // Any other name: startRun already put the game in 'play' mode at home.
 }

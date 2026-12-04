@@ -1,5 +1,9 @@
-// All sound effects are synthesised live with WebAudio; no assets are
-// fetched, so the game plays fully offline from a few text files.
+// Synthesized WebAudio sound effects for VOIDCHART — no audio assets at all.
+//
+// Two primitives: `blip` (an oscillator note with an exponential decay) and
+// `hiss` (a burst of filtered noise). The `sfx` table composes them. If the
+// browser has no AudioContext, or initAudio was never called, everything is
+// a silent no-op.
 
 let actx = null;
 let masterBus = null;
@@ -14,49 +18,55 @@ export function initAudio() {
   masterBus.connect(actx.destination);
 }
 
-function later(fn, ms) {
-  setTimeout(fn, ms);
-}
-
 function blip(pitch, length, wave, level, glideTo) {
   if (!actx) return;
-  const startAt = actx.currentTime;
-  const oscillator = actx.createOscillator();
-  const envelope = actx.createGain();
-  oscillator.type = wave;
-  oscillator.frequency.setValueAtTime(pitch, startAt);
+  const start = actx.currentTime;
+  const osc = actx.createOscillator();
+  osc.type = wave;
+  osc.frequency.setValueAtTime(pitch, start);
   if (glideTo) {
-    oscillator.frequency.exponentialRampToValueAtTime(Math.max(20, glideTo), startAt + length);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, glideTo), start + length);
   }
-  envelope.gain.setValueAtTime(level, startAt);
-  envelope.gain.exponentialRampToValueAtTime(0.0001, startAt + length);
-  oscillator.connect(envelope);
+  const envelope = actx.createGain();
+  envelope.gain.setValueAtTime(level, start);
+  envelope.gain.exponentialRampToValueAtTime(0.0001, start + length);
+  osc.connect(envelope);
   envelope.connect(masterBus);
-  oscillator.start(startAt);
-  oscillator.stop(startAt + length + 0.02);
+  osc.start(start);
+  osc.stop(start + length + 0.02);
 }
 
 function hiss(length, level, cutoff) {
   if (!actx) return;
-  const startAt = actx.currentTime;
   const sampleCount = Math.max(1, Math.floor(actx.sampleRate * length));
-  const noiseBuffer = actx.createBuffer(1, sampleCount, actx.sampleRate);
-  const channel = noiseBuffer.getChannelData(0);
-  for (let n = 0; n < sampleCount; n += 1) {
-    channel[n] = (Math.random() * 2 - 1) * (1 - n / sampleCount);
+  const buffer = actx.createBuffer(1, sampleCount, actx.sampleRate);
+  const channel = buffer.getChannelData(0);
+  for (let i = 0; i < sampleCount; i++) {
+    channel[i] = (Math.random() * 2 - 1) * (1 - i / sampleCount);
   }
-  const player = actx.createBufferSource();
-  player.buffer = noiseBuffer;
-  const lowpassNode = actx.createBiquadFilter();
-  lowpassNode.type = 'lowpass';
-  lowpassNode.frequency.value = cutoff;
+  const source = actx.createBufferSource();
+  source.buffer = buffer;
+  const filter = actx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = cutoff;
   const envelope = actx.createGain();
-  envelope.gain.setValueAtTime(level, startAt);
-  envelope.gain.exponentialRampToValueAtTime(0.0001, startAt + length);
-  player.connect(lowpassNode);
-  lowpassNode.connect(envelope);
+  envelope.gain.setValueAtTime(level, actx.currentTime);
+  envelope.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + length);
+  source.connect(filter);
+  filter.connect(envelope);
   envelope.connect(masterBus);
-  player.start(startAt);
+  source.start(actx.currentTime);
+}
+
+function later(fn, ms) {
+  setTimeout(fn, ms);
+}
+
+// Play a little run of notes, each delayed by its index.
+function arpeggio(notes, stepMs, length, wave, level) {
+  notes.forEach((note, idx) => {
+    later(() => blip(note, length, wave, level), idx * stepMs);
+  });
 }
 
 export const sfx = {
@@ -86,7 +96,7 @@ export const sfx = {
     later(() => blip(990, 0.16, 'triangle', 0.2), 70);
   },
   relic() {
-    [523, 659, 784, 1046].forEach((note, idx) => later(() => blip(note, 0.28, 'sine', 0.2), idx * 110));
+    arpeggio([523, 659, 784, 1046], 110, 0.28, 'sine', 0.2);
   },
   upgrade() {
     blip(440, 0.12, 'triangle', 0.2, 880);
@@ -95,7 +105,7 @@ export const sfx = {
     blip(180, 0.18, 'square', 0.14, 140);
   },
   win() {
-    [392, 523, 659, 784, 1046].forEach((note, idx) => later(() => blip(note, 0.4, 'triangle', 0.22), idx * 140));
+    arpeggio([392, 523, 659, 784, 1046], 140, 0.4, 'triangle', 0.22);
   },
   lose() {
     blip(330, 0.8, 'sawtooth', 0.2, 55);

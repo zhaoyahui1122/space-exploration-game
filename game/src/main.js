@@ -1,6 +1,9 @@
-// Boot and the frame loop: grow a sector from the seed, wire up input,
-// step the simulation, and field the title / dock / pause keys that live
-// outside the per-frame update in game.js.
+// VOIDCHART boot and frame loop — the entry point index.html loads.
+//
+// Sizes the canvas to the window (capped at 2x device pixel ratio), seeds
+// the first run from ?seed= or the clock, optionally stages a screenshot
+// scene, then runs the loop: meta keys, simulation step, draw, clear the
+// one-shot inputs.
 
 import { newGame, update, startRun, buyUpgrade, refuelAndRepair } from './game.js';
 import { draw } from './render.js';
@@ -27,10 +30,12 @@ window.addEventListener('resize', () => {
   viewport = sizeStage();
 });
 
-// A ?seed= in the URL fixes the sector; otherwise the clock picks one.
 const params = new URLSearchParams(location.search);
 const seedParam = params.get('seed');
-const rootSeed = seedParam !== null ? hashSeed('voidchart-' + seedParam) : (Date.now() % 1000000007);
+const rootSeed = seedParam !== null
+  ? hashSeed('voidchart-' + seedParam)
+  : Date.now() % 1000000007;
+
 let runs = 0;
 let state = newGame(rootSeed);
 
@@ -44,6 +49,7 @@ function freshRun() {
   state = newGame(rootSeed + runs * 7919);
 }
 
+// Menu-level keys, checked before the simulation step every frame.
 function metaKeys() {
   if (state.mode === 'title' && (takePressed('Enter') || takePressed('Space') || mouse.clicked)) {
     initAudio();
@@ -68,6 +74,7 @@ function metaKeys() {
 }
 
 let lastStamp = performance.now();
+
 function tick(now) {
   const step = Math.min(0.05, (now - lastStamp) / 1000);
   lastStamp = now;
@@ -77,4 +84,5 @@ function tick(now) {
   clearOneShots();
   requestAnimationFrame(tick);
 }
+
 requestAnimationFrame(tick);
