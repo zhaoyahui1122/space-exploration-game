@@ -1,7 +1,7 @@
-// Fixed scenes for screenshots. Loading the game with ?shot=<name>&seed=<n>
-// stages the run into one frozen moment — the title, a mid-flight pass by a
-// planet, a relic harvest, the win screen — so the entry's screenshots are
-// genuine renders of this code and come out identical every time.
+// Frozen scenes for the entry screenshots. Opening the game with
+// ?shot=<name>&seed=<n> parks the run in one staged moment — the title,
+// a mid-flight pass by a planet, a relic harvest, the win screen — so
+// every screenshot is a genuine render of this code and repeats exactly.
 
 import { WORLD } from './config.js';
 import { startRun, addLog } from './game.js';
@@ -10,75 +10,76 @@ export function shotFromUrl() {
   return new URLSearchParams(location.search).get('shot');
 }
 
-export function stageShot(g, name) {
-  const s = g.ship;
+export function stageShot(run, name) {
+  const ship = run.ship;
   if (name === 'start') {
-    g.mode = 'title';
-    s.x = g.sector.home.x + 240;
-    s.y = g.sector.home.y - 120;
-    s.angle = -0.6;
+    run.mode = 'title';
+    ship.x = run.sector.home.x + 240;
+    ship.y = run.sector.home.y - 120;
+    ship.angle = -0.6;
     return;
   }
 
-  startRun(g);
-  const relicWorld = g.sector.planets.find((p) => p.relic) || g.sector.planets[0];
+  startRun(run);
+  const relicPlanet = run.sector.planets.find((planet) => planet.relic) || run.sector.planets[0];
 
   if (name === 'play') {
-    // Mid-flight: two systems charted, one relic in the hold, closing on a
-    // planet while the discovery log fills up.
-    const firstSystem = g.sector.systems[0];
-    g.charted.add(firstSystem.name);
-    g.charted.add(g.sector.systems[1].name);
-    g.relics = 1;
-    s.alloys = 64;
-    s.fuel = 62;
-    s.hull = 84;
-    const target = firstSystem.planets[0];
-    target.scanned = true;
-    s.x = target.x - target.radius - 190;
-    s.y = target.y + 60;
-    s.angle = -0.25;
-    s.vx = 120;
-    s.vy = -30;
-    s.thrusting = true;
-    g.scanTarget = firstSystem.planets[1] || target;
-    g.scanProgress = 0.55;
-    addLog(g, `${firstSystem.planets[1] ? firstSystem.planets[1].id : target.id} charted: 24 alloys, 12 fuel.`);
-    addLog(g, 'Recovered the Sun Dial (1/5).');
-    addLog(g, 'Drone destroyed. +9 alloys salvaged.');
-    addLog(g, `Harvested ${target.id}: +18 alloys, +9 fuel.`);
+    // Mid-flight: two systems charted, one relic aboard, closing on a
+    // planet while the discovery log fills.
+    const leadSystem = run.sector.systems[0];
+    run.charted.add(leadSystem.name);
+    run.charted.add(run.sector.systems[1].name);
+    run.relics = 1;
+    ship.alloys = 64;
+    ship.fuel = 62;
+    ship.hull = 84;
+    const focus = leadSystem.planets[0];
+    focus.scanned = true;
+    ship.x = focus.x - focus.radius - 190;
+    ship.y = focus.y + 60;
+    ship.angle = -0.25;
+    ship.vx = 120;
+    ship.vy = -30;
+    ship.thrusting = true;
+    run.scanTarget = leadSystem.planets[1] || focus;
+    run.scanProgress = 0.55;
+    const second = leadSystem.planets[1];
+    addLog(run, (second ? second.id : focus.id) + ' charted: 24 alloys, 12 fuel.');
+    addLog(run, 'Recovered the Sun Dial (1/5).');
+    addLog(run, 'Drone destroyed. +9 alloys salvaged.');
+    addLog(run, 'Harvested ' + focus.id + ': +18 alloys, +9 fuel.');
     return;
   }
 
   if (name === 'relic') {
     // The harvest moment: parked over the relic world, ring nearly closed.
-    relicWorld.scanned = true;
-    g.charted.add(relicWorld.system);
-    s.x = relicWorld.x - relicWorld.radius - 60;
-    s.y = relicWorld.y + 30;
-    s.angle = 0.1;
-    s.fuel = 48;
-    s.hull = 71;
-    s.alloys = 37;
-    g.relics = 2;
-    g.harvestTarget = relicWorld;
-    g.harvestProgress = 0.72;
-    addLog(g, `${relicWorld.id} charted — a relic signal! ${relicWorld.alloys} alloys below.`);
-    addLog(g, 'Recovered the Choir Stone (2/5).');
+    relicPlanet.scanned = true;
+    run.charted.add(relicPlanet.system);
+    ship.x = relicPlanet.x - relicPlanet.radius - 60;
+    ship.y = relicPlanet.y + 30;
+    ship.angle = 0.1;
+    ship.fuel = 48;
+    ship.hull = 71;
+    ship.alloys = 37;
+    run.relics = 2;
+    run.harvestTarget = relicPlanet;
+    run.harvestProgress = 0.72;
+    addLog(run, relicPlanet.id + ' charted — a relic signal! ' + relicPlanet.alloys + ' alloys below.');
+    addLog(run, 'Recovered the Choir Stone (2/5).');
     return;
   }
 
   if (name === 'win') {
-    g.relics = WORLD.artifacts;
-    g.mode = 'win';
-    g.time = 754;
-    g.kills = 6;
-    for (const sys of g.sector.systems) g.charted.add(sys.name);
-    s.x = g.sector.home.x + 40;
-    s.y = g.sector.home.y;
-    s.fuel = 23;
-    s.hull = 58;
-    addLog(g, 'All five relics delivered to the beacon.');
-    addLog(g, 'Recovered the Iron Psalm (5/5).');
+    run.relics = WORLD.artifacts;
+    run.mode = 'win';
+    run.time = 754;
+    run.kills = 6;
+    for (const system of run.sector.systems) run.charted.add(system.name);
+    ship.x = run.sector.home.x + 40;
+    ship.y = run.sector.home.y;
+    ship.fuel = 23;
+    ship.hull = 58;
+    addLog(run, 'All five relics delivered to the beacon.');
+    addLog(run, 'Recovered the Iron Psalm (5/5).');
   }
 }

@@ -1,4 +1,4 @@
-// A tiny static file server for game/, for playing locally:
+// A tiny static server for the game/ directory, for local play:
 //   node serve.ts [--port 8080]
 // It serves only files under game/, with the MIME types a browser game
 // needs, and refuses any path that would escape that directory.
@@ -8,11 +8,11 @@ import { createServer } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = resolve(fileURLToPath(new URL('./game', import.meta.url)));
-const portFlagAt = process.argv.indexOf('--port');
-const port = portFlagAt === -1 ? 8080 : Number(process.argv[portFlagAt + 1]) || 8080;
+const gameRoot = resolve(fileURLToPath(new URL('./game', import.meta.url)));
+const flagIndex = process.argv.indexOf('--port');
+const listenPort = flagIndex === -1 ? 8080 : Number(process.argv[flagIndex + 1]) || 8080;
 
-const MIME: Record<string, string> = {
+const CONTENT_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
@@ -25,33 +25,33 @@ const MIME: Record<string, string> = {
   '.ico': 'image/x-icon',
 };
 
-createServer((request, response) => {
-  const url = new URL(request.url ?? '/', 'http://localhost');
-  let pathname: string;
+createServer((req, res) => {
+  const parsed = new URL(req.url ?? '/', 'http://localhost');
+  let route: string;
   try {
-    pathname = decodeURIComponent(url.pathname);
+    route = decodeURIComponent(parsed.pathname);
   } catch {
-    response.writeHead(400).end('bad request');
+    res.writeHead(400).end('bad request');
     return;
   }
-  if (pathname.endsWith('/')) pathname += 'index.html';
-  const target = resolve(join(root, normalize(pathname)));
-  if (target !== root && !target.startsWith(root + sep)) {
-    response.writeHead(403).end('forbidden');
+  if (route.endsWith('/')) route += 'index.html';
+  const filePath = resolve(join(gameRoot, normalize(route)));
+  if (filePath !== gameRoot && !filePath.startsWith(gameRoot + sep)) {
+    res.writeHead(403).end('forbidden');
     return;
   }
   try {
-    const info = statSync(target);
-    if (!info.isFile()) throw new Error('not a file');
-    response.writeHead(200, {
-      'content-type': MIME[extname(target).toLowerCase()] ?? 'application/octet-stream',
-      'content-length': info.size,
+    const stat = statSync(filePath);
+    if (!stat.isFile()) throw new Error('not a file');
+    res.writeHead(200, {
+      'content-type': CONTENT_TYPES[extname(filePath).toLowerCase()] ?? 'application/octet-stream',
+      'content-length': stat.size,
       'cache-control': 'no-store',
     });
-    createReadStream(target).pipe(response);
+    createReadStream(filePath).pipe(res);
   } catch {
-    response.writeHead(404).end('not found');
+    res.writeHead(404).end('not found');
   }
-}).listen(port, '127.0.0.1', () => {
-  console.log(`VOIDCHART is on http://localhost:${port}`);
+}).listen(listenPort, '127.0.0.1', () => {
+  console.log(`VOIDCHART is on http://localhost:${listenPort}`);
 });

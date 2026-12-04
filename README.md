@@ -12,7 +12,7 @@ VOIDCHART — Deep Survey is a canvas space exploration game. You fly a survey s
 node serve.ts
 ```
 
-Then open http://localhost:8080. Controls: W/↑ thrust, A D/← → turn, S/↓ brake, Shift boost, fly close to scan a planet, hold E to harvest, E again to dock and upgrade, F or mouse click to fire, P pause, R new sector. Add `?seed=<n>` to the URL to replay a sector, or `?shot=play|relic|start|win` for the staged screenshot scenes.
+Then open http://localhost:8080. Controls: W/↑ for thrust, A D/← → to turn, S/↓ to brake, Shift to boost; fly close to a planet to scan it, hold E to harvest, press E again to dock and upgrade, F or a mouse click to fire, P to pause, R for a new sector. Add `?seed=<n>` to the URL to replay a sector, or `?shot=play|relic|start|win` for the staged screenshot scenes.
 
 ---
 

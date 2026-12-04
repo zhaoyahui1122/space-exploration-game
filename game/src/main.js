@@ -1,5 +1,5 @@
-// Startup and the frame loop: build a sector from the seed, attach input,
-// step the simulation, and handle the title / dock / pause keys that sit
+// Boot and the frame loop: grow a sector from the seed, wire up input,
+// step the simulation, and field the title / dock / pause keys that live
 // outside the per-frame update in game.js.
 
 import { newGame, update, startRun, buyUpgrade, refuelAndRepair } from './game.js';
@@ -9,70 +9,72 @@ import { initAudio } from './audio.js';
 import { shotFromUrl, stageShot } from './shots.js';
 import { hashSeed } from './random.js';
 
-const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
+const stage = document.getElementById('game');
+const pen = stage.getContext('2d');
 
-function fitCanvas() {
-  const ratio = Math.min(2, window.devicePixelRatio || 1);
-  canvas.width = Math.floor(window.innerWidth * ratio);
-  canvas.height = Math.floor(window.innerHeight * ratio);
-  canvas.style.width = `${window.innerWidth}px`;
-  canvas.style.height = `${window.innerHeight}px`;
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+function sizeStage() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  stage.width = Math.floor(window.innerWidth * dpr);
+  stage.height = Math.floor(window.innerHeight * dpr);
+  stage.style.width = window.innerWidth + 'px';
+  stage.style.height = window.innerHeight + 'px';
+  pen.setTransform(dpr, 0, 0, dpr, 0, 0);
   return { w: window.innerWidth, h: window.innerHeight };
 }
 
-let view = fitCanvas();
-window.addEventListener('resize', () => { view = fitCanvas(); });
+let viewport = sizeStage();
+window.addEventListener('resize', () => {
+  viewport = sizeStage();
+});
 
-// A ?seed= in the URL pins the sector; otherwise the clock picks one.
-const query = new URLSearchParams(location.search);
-const seedText = query.get('seed');
-const baseSeed = seedText !== null ? hashSeed(`voidchart-${seedText}`) : (Date.now() % 1000000007);
-let runCount = 0;
-let game = newGame(baseSeed);
+// A ?seed= in the URL fixes the sector; otherwise the clock picks one.
+const params = new URLSearchParams(location.search);
+const seedParam = params.get('seed');
+const rootSeed = seedParam !== null ? hashSeed('voidchart-' + seedParam) : (Date.now() % 1000000007);
+let runs = 0;
+let state = newGame(rootSeed);
 
-const shotName = shotFromUrl();
-if (shotName) stageShot(game, shotName);
+const shot = shotFromUrl();
+if (shot) stageShot(state, shot);
 
-attachInput(canvas);
+attachInput(stage);
 
-function restart() {
-  runCount += 1;
-  game = newGame(baseSeed + runCount * 7919);
+function freshRun() {
+  runs += 1;
+  state = newGame(rootSeed + runs * 7919);
 }
 
-function handleMetaKeys() {
-  if (game.mode === 'title' && (takePressed('Enter') || takePressed('Space') || mouse.clicked)) {
+function metaKeys() {
+  if (state.mode === 'title' && (takePressed('Enter') || takePressed('Space') || mouse.clicked)) {
     initAudio();
-    startRun(game);
+    startRun(state);
   }
-  if (takePressed('KeyR') && game.mode !== 'title') restart();
-  if (takePressed('KeyP') || (takePressed('Escape') && game.mode === 'play')) {
-    if (game.mode === 'play') game.paused = !game.paused;
+  if (takePressed('KeyR') && state.mode !== 'title') freshRun();
+  if (takePressed('KeyP') || (takePressed('Escape') && state.mode === 'play')) {
+    if (state.mode === 'play') state.paused = !state.paused;
   }
-  if (game.mode === 'dock') {
-    if (takePressed('Digit1')) game.dockNote = buyUpgrade(game, 'engine');
-    if (takePressed('Digit2')) game.dockNote = buyUpgrade(game, 'scanner');
-    if (takePressed('Digit3')) game.dockNote = buyUpgrade(game, 'shield');
-    if (takePressed('Digit4')) game.dockNote = buyUpgrade(game, 'tanks');
-    if (takePressed('KeyF')) game.dockNote = refuelAndRepair(game);
+  if (state.mode === 'dock') {
+    if (takePressed('Digit1')) state.dockNote = buyUpgrade(state, 'engine');
+    if (takePressed('Digit2')) state.dockNote = buyUpgrade(state, 'scanner');
+    if (takePressed('Digit3')) state.dockNote = buyUpgrade(state, 'shield');
+    if (takePressed('Digit4')) state.dockNote = buyUpgrade(state, 'tanks');
+    if (takePressed('KeyF')) state.dockNote = refuelAndRepair(state);
     if (takePressed('Escape') || takePressed('KeyE')) {
-      game.mode = 'play';
-      game.dockNote = '';
+      state.mode = 'play';
+      state.dockNote = '';
     }
   }
-  if ((game.mode === 'win' || game.mode === 'lose') && takePressed('Enter')) restart();
+  if ((state.mode === 'win' || state.mode === 'lose') && takePressed('Enter')) freshRun();
 }
 
-let previousStamp = performance.now();
-function frame(now) {
-  const dt = Math.min(0.05, (now - previousStamp) / 1000);
-  previousStamp = now;
-  handleMetaKeys();
-  update(game, dt);
-  draw(ctx, game, view);
+let lastStamp = performance.now();
+function tick(now) {
+  const step = Math.min(0.05, (now - lastStamp) / 1000);
+  lastStamp = now;
+  metaKeys();
+  update(state, step);
+  draw(pen, state, viewport);
   clearOneShots();
-  requestAnimationFrame(frame);
+  requestAnimationFrame(tick);
 }
-requestAnimationFrame(frame);
+requestAnimationFrame(tick);

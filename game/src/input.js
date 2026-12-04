@@ -1,44 +1,86 @@
-// Raw keyboard and pointer state, gathered from DOM events. Keys currently
-// held live in `keys` for the game to poll; single presses are queued in
+// Keyboard and pointer state gathered from DOM events. Held keys sit in
+// `keys` for the simulation to poll each frame; one-shot presses queue in
 // `pressed` until the game reads and clears them.
 
 export const keys = new Set();
 export const pressed = new Set();
 export const mouse = { x: 0, y: 0, down: false, clicked: false };
 
-// Keys the game claims for itself, so the page never scrolls or zooms.
-const GAME_KEYS = new Set([
-  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space',
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'KeyP', 'KeyR', 'KeyM',
-  'ShiftLeft', 'ShiftRight', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Enter', 'Escape',
+// Codes the game keeps for itself, keeping the page from scrolling.
+const CLAIMED_CODES = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Space',
+  'KeyW',
+  'KeyA',
+  'KeyS',
+  'KeyD',
+  'KeyE',
+  'KeyF',
+  'KeyP',
+  'KeyR',
+  'KeyM',
+  'ShiftLeft',
+  'ShiftRight',
+  'Digit1',
+  'Digit2',
+  'Digit3',
+  'Digit4',
+  'Enter',
+  'Escape',
 ]);
 
-export function attachInput(canvas) {
-  window.addEventListener('keydown', (event) => {
-    if (GAME_KEYS.has(event.code)) event.preventDefault();
-    keys.add(event.code);
-    if (!event.repeat) pressed.add(event.code);
-  });
-  window.addEventListener('keyup', (event) => keys.delete(event.code));
-  window.addEventListener('blur', () => keys.clear());
+export function attachInput(surface) {
+  function onKeyDown(ev) {
+    if (CLAIMED_CODES.has(ev.code)) ev.preventDefault();
+    keys.add(ev.code);
+    if (!ev.repeat) pressed.add(ev.code);
+  }
 
-  canvas.addEventListener('mousemove', (event) => {
-    const box = canvas.getBoundingClientRect();
-    mouse.x = ((event.clientX - box.left) * canvas.width) / box.width;
-    mouse.y = ((event.clientY - box.top) * canvas.height) / box.height;
-  });
-  canvas.addEventListener('mousedown', () => { mouse.down = true; mouse.clicked = true; });
-  window.addEventListener('mouseup', () => { mouse.down = false; });
+  function onKeyUp(ev) {
+    keys.delete(ev.code);
+  }
+
+  function onBlur() {
+    keys.clear();
+  }
+
+  function onMouseMove(ev) {
+    const rect = surface.getBoundingClientRect();
+    mouse.x = ((ev.clientX - rect.left) * surface.width) / rect.width;
+    mouse.y = ((ev.clientY - rect.top) * surface.height) / rect.height;
+  }
+
+  function onMouseDown() {
+    mouse.down = true;
+    mouse.clicked = true;
+  }
+
+  function onMouseUp() {
+    mouse.down = false;
+  }
+
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onBlur);
+  surface.addEventListener('mousemove', onMouseMove);
+  surface.addEventListener('mousedown', onMouseDown);
+  window.addEventListener('mouseup', onMouseUp);
 }
 
-export function down(...codes) {
-  return codes.some((code) => keys.has(code));
+export function down(...wanted) {
+  for (const code of wanted) {
+    if (keys.has(code)) return true;
+  }
+  return false;
 }
 
-export function takePressed(code) {
-  const wasPressed = pressed.has(code);
-  if (wasPressed) pressed.delete(code);
-  return wasPressed;
+export function takePressed(wanted) {
+  const hit = pressed.has(wanted);
+  if (hit) pressed.delete(wanted);
+  return hit;
 }
 
 export function clearOneShots() {
